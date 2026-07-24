@@ -49,15 +49,26 @@ func New[T, K integer](numerator T, denominator K) (Fraction, error) {
 
 	n := int64(numerator)
 	d := int64(denominator)
-	if d < 0 {
-		d *= -1
-		n *= -1
+	gcf := gcd(n, d)
+
+	num, den := n/gcf, d/gcf
+	if den < 0 {
+		// Normalize to a positive denominator. The earlier `d *= -1; n *= -1`
+		// pre-flip was removed because `n *= -1` overflows for math.MinInt64.
+		// `gcd` now handles negative inputs via unsigned magnitudes, so the
+		// sign correction happens here, after the reduction. If the numerator
+		// is math.MinInt64 after the flip, the magnitude 2^63 is unrepresentable
+		// in an int64 (this only happens for MinInt64/-1 and equivalent).
+		den = -den
+		num = -num
+		if num == math.MinInt64 {
+			return zeroValue, ErrOutOfRange
+		}
 	}
-	gcf := gcd(abs(n), d)
 
 	return Fraction{
-		numerator:   n / gcf,
-		denominator: d / gcf,
+		numerator:   num,
+		denominator: den,
 	}, nil
 }
 
@@ -177,20 +188,25 @@ func (f1 Fraction) Numerator() int64 {
 	return f1.numerator
 }
 
-// abs returns the absolute value of an integer.
-func abs[T integer](n T) T {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
-// gcd returns the greatest common divisor of the two numbers. It assumes that both numbers are positive integers.
+// gcd returns the greatest common divisor of the two numbers.
+//
+// It handles negative inputs safely: the unsigned magnitudes are computed via
+// two's-complement negation (^u + 1), which wraps correctly for math.MinInt64
+// (where -MinInt64 overflows in signed arithmetic). The result is always
+// non-negative and, for inputs where at least one magnitude fits in an int64,
+// fits in an int64.
 func gcd(n1, n2 int64) int64 {
-	for n2 != 0 {
-		n1, n2 = n2, n1%n2
+	u1, u2 := uint64(n1), uint64(n2)
+	if n1 < 0 {
+		u1 = ^u1 + 1
 	}
-	return n1
+	if n2 < 0 {
+		u2 = ^u2 + 1
+	}
+	for u2 != 0 {
+		u1, u2 = u2, u1%u2
+	}
+	return int64(u1)
 }
 
 // lcm returns the least common multiple of the two numbers. It assumes that both numbers are positive integers.

@@ -175,6 +175,76 @@ func TestFloat64(t *testing.T) {
 	}
 }
 
+func TestNewMinInt64AbsOverflow(t *testing.T) {
+	// Regression for abs(math.MinInt64) two's-complement overflow: the old
+	// `if n < 0 { return -n }` returned a NEGATIVE value for MinInt64, which
+	// leaked into gcd and produced fractions with NEGATIVE denominators,
+	// bypassing the constructor's own d > 0 invariant.
+
+	// (a) Negative-denominator cases must now have a POSITIVE denominator and
+	// the mathematically correct sign, matching math/big.Rat.
+	f, err := fraction.New(math.MinInt64, 6)
+	fatalIfErr(t, err)
+	compare(t, f, -4611686018427387904, 3)
+
+	f, err = fraction.New(math.MinInt64, 14)
+	fatalIfErr(t, err)
+	compare(t, f, -4611686018427387904, 7)
+
+	f, err = fraction.New(math.MinInt64, -6)
+	fatalIfErr(t, err)
+	compare(t, f, 4611686018427387904, 3)
+
+	// (b) Sign-flip case: MinInt64 / -2 == +(2^62), representable, must be
+	// POSITIVE (the old code returned a negative result).
+	f, err = fraction.New(math.MinInt64, -2)
+	fatalIfErr(t, err)
+	compare(t, f, 4611686018427387904, 1)
+
+	// (c) Unrepresentable case: MinInt64 / -1 == 2^63, which does not fit in an
+	// int64. Must return ErrOutOfRange instead of silently producing a wrong,
+	// sign-flipped value.
+	if _, err = fraction.New(math.MinInt64, -1); err != fraction.ErrOutOfRange {
+		t.Fatalf("expected ErrOutOfRange for MinInt64/-1, got %v", err)
+	}
+
+	// (d) Controls: previously-correct cases must remain unchanged.
+	f, err = fraction.New(math.MinInt64, 2)
+	fatalIfErr(t, err)
+	compare(t, f, -4611686018427387904, 1)
+
+	f, err = fraction.New(math.MinInt64, 10)
+	fatalIfErr(t, err)
+	compare(t, f, -4611686018427387904, 5)
+
+	f, err = fraction.New(math.MaxInt64, 6)
+	fatalIfErr(t, err)
+	compare(t, f, 9223372036854775807, 6)
+
+	// (e) Equal self-contradiction resolved: two semantically-equal MinInt64
+	// fractions must now compare equal (same canonical positive-denominator form).
+	f1, err := fraction.New(math.MinInt64, 6)
+	fatalIfErr(t, err)
+	f2, err := fraction.New(-4611686018427387904, 3)
+	fatalIfErr(t, err)
+	if !f1.Equal(f2) {
+		t.Fatalf("expected New(MinInt64,6).Equal(New(-2^62,3)) to be true, got false: %v vs %v", f1, f2)
+	}
+}
+
+func TestNewMinInt64SweepPositiveDenominator(t *testing.T) {
+	// Intermittency sweep: for every denominator d in 2..100, the resulting
+	// fraction MUST have a positive denominator (the d > 0 invariant). Before
+	// the fix, 45 of these 99 values produced a negative denominator.
+	for d := int64(2); d <= 100; d++ {
+		f, err := fraction.New(math.MinInt64, d)
+		fatalIfErr(t, err)
+		if f.Denominator() <= 0 {
+			t.Fatalf("New(MinInt64, %d) returned non-positive denominator %d", d, f.Denominator())
+		}
+	}
+}
+
 func TestFromFloat64(t *testing.T) {
 	f, err := fraction.FromFloat64(0)
 	fatalIfErr(t, err)
